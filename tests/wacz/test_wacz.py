@@ -84,3 +84,32 @@ class TestWaczFileCreator:
 
         assert res["mainPageUrl"] == "http://example.com/"
         assert res["mainPageDate"] == "2024-02-10T16:15:52Z"
+
+    @freeze_time("2024-10-04 08:27:11")
+    def test_create_wacz_with_files_in_subdirectory(self, fs):
+        warc_path = f"/tmp/sub/{self.warc_fname}"
+        cdxj_path = f"/tmp/sub/{self.cdxj_fname}"
+        fs.create_file(cdxj_path, contents="")
+        fs.create_file(warc_path, contents="")
+
+        mock_store = cast(FilesStoreProtocol, Mock(spec=FilesStoreProtocol))
+        creator = WaczFileCreator(
+            store=mock_store,
+            warc_fname=warc_path,
+            collection_name=self.collection_name,
+            cdxj_fname=cdxj_path,
+            title="Testing",
+            description="WACZ generated during a unit-test",
+            wacz_fname=None,
+        )
+
+        creator.create()
+
+        assert not fs.exists(cdxj_path)
+        assert not fs.exists(warc_path)
+
+        zip_buffer = cast(Mock, creator.store).persist_file.call_args[1]["buf"]
+        with zipfile.ZipFile(zip_buffer) as zip_file:
+            assert f"indexes/{self.cdxj_fname}" in zip_file.namelist()
+            assert f"archive/{self.warc_fname}" in zip_file.namelist()
+            assert "datapackage.json" in zip_file.namelist()

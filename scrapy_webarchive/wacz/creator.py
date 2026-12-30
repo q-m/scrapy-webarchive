@@ -94,7 +94,7 @@ class WaczFileCreator:
 
         package_dict = self.create_package_dict()
 
-        with zip_file.open(ARCHIVE_DIR + self.warc_fname) as warc_fh:
+        with zip_file.open(ARCHIVE_DIR + os.path.basename(self.warc_fname)) as warc_fh:
             package_dict = self.update_package_metadata_from_warc(warc_fh, package_dict)
 
         package_dict["resources"] = self.collect_resources(zip_file)

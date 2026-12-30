@@ -26,6 +26,14 @@ This is the output path of the WACZ file. Multiple variables can be added that a
 
 Supported variables: `spider`, `year`, `month`, `day` and `timestamp`.
 
+### `SW_TEMP_DIR`
+
+``` py title="settings.py"
+SW_TEMP_DIR = "/var/tmp/scrapy-webarchive"
+```
+
+Directory where temporary WARC and CDXJ files are written during a crawl before they are packaged into the WACZ archive. If not set, Python's default system temporary directory (`tempfile.gettempdir()`, honoring `TMPDIR`, `TEMP`, and `TMP`, or `/tmp` on Unix) is used.
+
 ### `SW_WACZ_TITLE`
 
 This setting defines the title of the WACZ used in the `datapackage.json`, which is generated durning the WACZ creation. It will default to the spider name if it is not configured.
