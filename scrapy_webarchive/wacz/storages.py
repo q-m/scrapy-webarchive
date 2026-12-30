@@ -5,6 +5,7 @@ import zipfile
 from abc import ABC, abstractmethod
 from io import BytesIO
 from urllib.parse import unquote, urlparse
+from urllib.request import Request, urlopen
 
 from scrapy.exceptions import NotConfigured
 from scrapy.settings import Settings
@@ -94,6 +95,9 @@ class LocalZipStorageHandler(ZipStorageHandler):
 class RemoteZipStorageHandler(ZipStorageHandler):
     """Abstract base class for remote ZIP file handlers."""
 
+    _uri: str
+    zip_metadata: dict
+
     @abstractmethod
     def get_object(self, range_bytes: str) -> bytes:
         """Fetch an object (or part of it) from remote storage."""
@@ -105,6 +109,39 @@ class RemoteZipStorageHandler(ZipStorageHandler):
         """Get metadata about the remote file."""
 
         pass
+
+    def fetch_file_part(self, file_name: str, offset: int, size: int) -> bytes:
+        metadata = self.zip_metadata.get(file_name)
+        if not metadata:
+            raise FileNotFoundError(f"File {file_name} not found in ZIP archive")
+        range_bytes = self._calculate_range(metadata, offset, size)
+        data = self.get_object(range_bytes)
+
+        return gzip.open(BytesIO(data)).read() if file_name.endswith(".gz") else data
+
+    def fetch_file(self, file_name: str) -> bytes:
+        metadata = self.zip_metadata.get(file_name)
+        if not metadata:
+            raise FileNotFoundError(f"File {file_name} not found in ZIP archive")
+        if metadata["compressed_size"] == 0:
+            return b""
+        range_bytes = self._calculate_range(metadata, 0, metadata["compressed_size"])
+        data = self.get_object(range_bytes)
+
+        return gzip.open(BytesIO(data)).read() if file_name.endswith(".gz") else data
+
+    def _calculate_range(self, metadata: dict, offset: int, size: int) -> str:
+        start = metadata["header_offset"] + metadata["file_header_length"] + offset
+        end = start + size - 1
+        return f"bytes={start}-{end}"
+
+    @property
+    def zip_exists(self) -> bool:
+        return bool(self.get_file_info())
+
+    @property
+    def uri(self) -> str:
+        return self._uri
 
     def _find_eocd(self, file_size: int) -> int:
         """Find the End of Central Directory (EOCD) in the ZIP file."""
@@ -180,36 +217,32 @@ class S3ZipStorageHandler(RemoteZipStorageHandler):
     def get_file_info(self) -> dict:
         return self.s3_client.head_object(Bucket=self.bucket, Key=self.path)
 
-    def fetch_file_part(self, file_name: str, offset: int, size: int) -> bytes:
-        metadata = self.zip_metadata.get(file_name)
-        if not metadata:
-            raise FileNotFoundError(f"File {file_name} not found in ZIP archive")
-        range_bytes = self._calculate_range(metadata, offset, size)
-        data = self.get_object(range_bytes)
 
-        return gzip.open(BytesIO(data)).read() if file_name.endswith(".gz") else data
+class HttpZipStorageHandler(RemoteZipStorageHandler):
+    """Handles ZIP files stored on an HTTP/HTTPS server."""
 
-    def fetch_file(self, file_name: str) -> bytes:
-        metadata = self.zip_metadata.get(file_name)
-        if not metadata:
-            raise FileNotFoundError(f"File {file_name} not found in ZIP archive")
-        range_bytes = self._calculate_range(metadata, 0, metadata["compressed_size"])
-        data = self.get_object(range_bytes)
+    def __init__(self, uri: str):
+        parse_result = urlparse(uri, allow_fragments=False)
+        if parse_result.scheme not in ("http", "https"):
+            raise ValueError(f"Incorrect URI scheme in {uri}, expected 'http' or 'https'")
 
-        return gzip.open(BytesIO(data)).read() if file_name.endswith(".gz") else data
+        self._uri = uri
+        self.zip_metadata = self._get_zip_metadata()
 
-    def _calculate_range(self, metadata: dict, offset: int, size: int) -> str:
-        start = metadata["header_offset"] + metadata["file_header_length"] + offset
-        end = start + size - 1
-        return f"bytes={start}-{end}"
+    def get_object(self, range_bytes: str) -> bytes:
+        request = Request(self._uri, headers={"Range": range_bytes})
+        with urlopen(request) as response:
+            if response.getcode() != 206:
+                raise ValueError(f"HTTP Range requests not supported for {self._uri}")
+            return response.read()
 
-    @property
-    def zip_exists(self) -> bool:
-        return bool(self.get_file_info())
-
-    @property
-    def uri(self) -> str:
-        return self._uri
+    def get_file_info(self) -> dict:
+        request = Request(self._uri, headers={"Range": "bytes=0-0"})
+        with urlopen(request) as response:
+            content_range = response.headers.get("Content-Range", "")
+            if response.getcode() != 206 or "/" not in content_range:
+                raise ValueError(f"HTTP Range requests not supported for {self._uri}")
+            return {"ContentLength": int(content_range.rsplit("/", 1)[-1])}
 
 
 class ZipStorageHandlerFactory:
@@ -218,6 +251,8 @@ class ZipStorageHandlerFactory:
         if uri.startswith('s3://'):
             s3_client = get_s3_client(settings)
             return S3ZipStorageHandler(uri, s3_client)
+        elif uri.startswith(('http://', 'https://')):
+            return HttpZipStorageHandler(uri)
         elif uri.startswith('file://'):
             return LocalZipStorageHandler(uri)
         else:
