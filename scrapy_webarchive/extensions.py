@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from io import BytesIO
 
 from scrapy import Spider, signals
@@ -23,6 +24,7 @@ from scrapy_webarchive.utils import (
     is_uri_directory,
 )
 from scrapy_webarchive.wacz.creator import WaczFileCreator
+from scrapy_webarchive.warc.utils import generate_warc_fname
 from scrapy_webarchive.warc.writers import WarcFileWriter
 
 
@@ -70,11 +72,15 @@ class WaczExporter:
 
         # Initialize store, writer and creator
         self.store: FilesStoreProtocol = self._get_store(self.store_uri)
-        self.writer = WarcFileWriter(collection_name=self.spider_name)
+        self._temp_dir = self._create_temp_dir()
+        warc_fname = os.path.join(self._temp_dir.name, generate_warc_fname(prefix=self.spider_name))
+        cdxj_fname = os.path.join(self._temp_dir.name, "index.cdxj")
+        self.writer = WarcFileWriter(collection_name=self.spider_name, warc_fname=warc_fname)
         self.wacz_creator = WaczFileCreator(
             store=self.store,
             warc_fname=self.writer.warc_fname,
             wacz_fname=self.wacz_fname,
+            cdxj_fname=cdxj_fname,
             collection_name=self.spider_name,
             title=self.settings["SW_WACZ_TITLE"],
             description=self.settings["SW_WACZ_DESCRIPTION"],
@@ -112,6 +118,13 @@ class WaczExporter:
     def _get_store(self, store_uri: str) -> FilesStoreProtocol:
         store_cls = self.STORE_SCHEMES[get_scheme_from_uri(store_uri)]
         return store_cls(store_uri)
+
+    def _create_temp_dir(self) -> tempfile.TemporaryDirectory:
+        temp_dir = self.settings.get("SW_TEMP_DIR") or None
+        if temp_dir:
+            temp_dir = os.fspath(temp_dir)
+            os.makedirs(temp_dir, exist_ok=True)
+        return tempfile.TemporaryDirectory(prefix="scrapy-webarchive-", dir=temp_dir)
 
     @classmethod
     def from_crawler(cls, crawler: Crawler) -> Self:
@@ -181,7 +194,10 @@ class WaczExporter:
         request.meta[WEBARCHIVE_META_KEY] = warc_metadata.to_dict()
 
     def spider_closed(self, spider: Spider) -> None:
-        self.wacz_creator.create()
+        try:
+            self.wacz_creator.create()
+        finally:
+            self._temp_dir.cleanup()
 
     @property
     def export_uri(self) -> str:
