@@ -43,12 +43,13 @@ This setting defines the description of the WACZ used in the `datapackage.json`,
 
 ### `SW_WACZ_SOURCE_URI`
 
-⚠️ Scraping against a remote source currently only supports AWS S3.
+⚠️ Scraping against a remote source currently only supports AWS S3 and HTTP/HTTPS (with HTTP Range request support).
 
 ``` py title="settings.py"
 # "file://" must be explicitly added, unlike SW_EXPORT_URI where it makes an assumption if no scheme is added.
 SW_WACZ_SOURCE_URI = "file:///Users/username/Documents/archive.wacz"
 SW_WACZ_SOURCE_URI = "s3://scrapy-webarchive/archive.wacz"
+SW_WACZ_SOURCE_URI = "https://example.com/archive.wacz"
 
 # Allows multiple sources, comma seperated.
 SW_WACZ_SOURCE_URI = "s3://scrapy-webarchive/archive.wacz,file:///Users/username/Documents/archive.wacz"
